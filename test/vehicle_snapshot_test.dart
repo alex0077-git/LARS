@@ -17,6 +17,14 @@ void main() {
       'MANUAL · Transmitter',
     );
     expect(mavModeLabel(mavModeFlagAutoEnabled, 0), 'AUTO · IMU');
+    expect(
+      operatingModeFromBaseMode(mavModeFlagManualInputEnabled),
+      LarsOperatingMode.manual,
+    );
+    expect(
+      operatingModeFromBaseMode(mavModeFlagAutoEnabled),
+      LarsOperatingMode.automatic,
+    );
   });
 
   test('Battery helpers use only values the pack actually sent', () {

@@ -1,11 +1,13 @@
-# LARS Frontend — Step 1 Opening
+# LARS Frontend
 
-Black void + your LARS operator graphic with a **hanging** motion (slow bob + sway), matched to the mood of your screen-recording reference.
+Load Assisted Rotary Stabilising System ground control.
+
+The app opens on Connect. Pick the Bluetooth outgoing COM port and baud, then press Connect. The link is ready only after the operator HEARTBEAT arrives. Mock connect shows the page fold and the ground page without the operator.
 
 ## Assets
 
-- `assets/images/lars_operator.png` — your LARS graphic (required)
-- Re-add the hang reference video to `Assets/` if you still have it
+- `assets/images/fuselage_hero.jpeg` — field background
+- `assets/images/fuselage_logo.png` — Fuselage logo
 
 ## Run
 
@@ -15,4 +17,4 @@ flutter pub get
 flutter run -d windows
 ```
 
-No dashboard yet — opening only, until you guide the next step.
+On a phone, the app stays in landscape.

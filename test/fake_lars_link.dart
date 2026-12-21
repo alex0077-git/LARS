@@ -6,7 +6,8 @@ class FakeLarsLink extends LarsLink {
   FakeLarsLink({
     this.ports = const ['COM6'],
     this.connectSucceeds = true,
-  });
+    String? initialError,
+  }) : _error = initialError;
 
   @override
   List<String> ports;
@@ -17,6 +18,7 @@ class FakeLarsLink extends LarsLink {
   int _baudRate = 115200;
   bool _isPortOpen = false;
   bool _isVehicleLinked = false;
+  bool _shutdown = false;
   String? _error;
   VehicleSnapshot _snapshot = VehicleSnapshot.empty;
 
@@ -90,6 +92,19 @@ class FakeLarsLink extends LarsLink {
         ),
       ],
       namedValues: const {'cpu_temp': 48.5},
+      batteries: const {
+        0: BatteryReading(
+          id: 0,
+          voltageV: 52.4,
+          currentA: 8.2,
+          temperatureC: 31,
+          remainingPercent: 76,
+          cellVolts: [4.10, 4.11],
+        ),
+      },
+      thrusters: const {
+        0: ThrusterReading(index: 0, rpm: 1450),
+      },
     );
     notifyListeners();
     return true;
@@ -99,7 +114,36 @@ class FakeLarsLink extends LarsLink {
   Future<void> disconnect() async {
     _isPortOpen = false;
     _isVehicleLinked = false;
+    _shutdown = false;
     _snapshot = VehicleSnapshot.empty;
     notifyListeners();
+  }
+
+  @override
+  bool get isEmergencyShutdown => _shutdown;
+
+  @override
+  Future<bool> setOperatingMode(LarsOperatingMode mode) async {
+    if (!_isVehicleLinked || _shutdown) return false;
+    final flag = mode == LarsOperatingMode.automatic ? 4 : 64;
+    _snapshot = _snapshot.copyWith(baseMode: flag);
+    notifyListeners();
+    return true;
+  }
+
+  @override
+  Future<bool> emergencyShutdown() async {
+    if (!_isVehicleLinked || _shutdown) return false;
+    _shutdown = true;
+    notifyListeners();
+    return true;
+  }
+
+  @override
+  Future<bool> restartSystem() async {
+    if (!_shutdown) return false;
+    _shutdown = false;
+    notifyListeners();
+    return true;
   }
 }

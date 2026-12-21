@@ -143,6 +143,18 @@ String mavStateLabel(int? status) {
   }
 }
 
+/// Automatic or manual, only when the heartbeat flags say one of those.
+LarsOperatingMode? operatingModeFromBaseMode(int? baseMode) {
+  if (baseMode == null) return null;
+  final manual = (baseMode & mavModeFlagManualInputEnabled) != 0;
+  final auto = (baseMode & mavModeFlagAutoEnabled) != 0;
+  if (auto && !manual) return LarsOperatingMode.automatic;
+  if (manual && !auto) return LarsOperatingMode.manual;
+  return null;
+}
+
+enum LarsOperatingMode { automatic, manual }
+
 String mavModeLabel(int? baseMode, int? customMode) {
   if (baseMode == null) return '—';
   final manual = (baseMode & mavModeFlagManualInputEnabled) != 0;

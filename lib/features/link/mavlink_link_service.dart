@@ -21,6 +21,9 @@ class MavlinkLinkService extends LarsLink {
   Timer? _staleTimer;
   Timer? _gcsHeartbeatTimer;
   Completer<void>? _heartbeatWait;
+  Completer<bool>? _commandAck;
+  int? _awaitedCommand;
+  bool _shutdownAccepted = false;
 
   SerialPort? _port;
   SerialPortReader? _reader;
@@ -56,6 +59,11 @@ class MavlinkLinkService extends LarsLink {
   VehicleSnapshot get snapshot => _snapshot;
 
   @override
+  bool get isEmergencyShutdown {
+    return _shutdownAccepted || _snapshot.systemStatus == mavStateEmergency;
+  }
+
+  @override
   bool get hasFreshHeartbeat {
     final last = _snapshot.lastHeartbeatAt;
     if (last == null) return false;
@@ -78,8 +86,8 @@ class MavlinkLinkService extends LarsLink {
         _selectedPort = null;
       }
       _error = null;
-    } on Object catch (e) {
-      _error = 'Could not list COM ports: $e';
+    } on Object catch (error) {
+      _error = _portListError(error);
       _ports = const [];
     }
     notifyListeners();
@@ -128,6 +136,124 @@ class MavlinkLinkService extends LarsLink {
   Future<void> disconnect() async {
     await _tearDownLink();
     notifyListeners();
+  }
+
+  @override
+  Future<bool> setOperatingMode(LarsOperatingMode mode) async {
+    final systemId = _snapshot.systemId;
+    if (!_isVehicleLinked || systemId == null || isEmergencyShutdown) {
+      return false;
+    }
+
+    final armed = (_snapshot.baseMode ?? 0) & mavModeFlagSafetyArmed;
+    final modeFlag = mode == LarsOperatingMode.automatic
+        ? mavModeFlagAutoEnabled
+        : mavModeFlagManualInputEnabled;
+    final sent = _send(
+      SetMode(
+        customMode: _snapshot.customMode ?? 0,
+        targetSystem: systemId,
+        baseMode: armed | modeFlag,
+      ),
+    );
+    if (!sent) {
+      _error = 'Could not send the mode change.';
+      notifyListeners();
+    }
+    return sent;
+  }
+
+  @override
+  Future<bool> emergencyShutdown() async {
+    if (!_isVehicleLinked || isEmergencyShutdown) return false;
+    final accepted = await _sendCommand(
+      command: mavCmdComponentArmDisarm,
+      param1: 0,
+    );
+    if (accepted) {
+      _shutdownAccepted = true;
+      notifyListeners();
+    }
+    return accepted;
+  }
+
+  @override
+  Future<bool> restartSystem() async {
+    if (!_isVehicleLinked || !isEmergencyShutdown) return false;
+    final accepted = await _sendCommand(
+      command: mavCmdPreflightRebootShutdown,
+      param1: 1,
+    );
+    if (accepted) {
+      _shutdownAccepted = false;
+      notifyListeners();
+    }
+    return accepted;
+  }
+
+  Future<bool> _sendCommand({
+    required int command,
+    required double param1,
+  }) async {
+    final systemId = _snapshot.systemId;
+    final componentId = _snapshot.componentId ?? 1;
+    if (systemId == null) return false;
+
+    final sent = _send(
+      CommandLong(
+        param1: param1,
+        param2: 0,
+        param3: 0,
+        param4: 0,
+        param5: 0,
+        param6: 0,
+        param7: 0,
+        command: command,
+        targetSystem: systemId,
+        targetComponent: componentId,
+        confirmation: 0,
+      ),
+    );
+    if (!sent) {
+      _error = 'Could not send the operator command.';
+      notifyListeners();
+      return false;
+    }
+
+    final ack = Completer<bool>();
+    _commandAck = ack;
+    _awaitedCommand = command;
+    try {
+      final accepted = await ack.future.timeout(const Duration(seconds: 2));
+      if (!accepted) {
+        _error = 'The operator rejected the command.';
+        notifyListeners();
+      }
+      return accepted;
+    } on TimeoutException {
+      _error = 'The operator did not confirm the command.';
+      notifyListeners();
+      return false;
+    } finally {
+      if (identical(_commandAck, ack)) {
+        _commandAck = null;
+        _awaitedCommand = null;
+      }
+    }
+  }
+
+  bool _send(MavlinkMessage message) {
+    final port = _port;
+    if (port == null || !port.isOpen) return false;
+    final frame = MavlinkFrame.v2(
+      _txSequence & 0xff,
+      gcsSystemId,
+      gcsComponentId,
+      message,
+    );
+    _txSequence = (_txSequence + 1) & 0xff;
+    port.write(frame.serialize());
+    return true;
   }
 
   Future<bool> _openPort() async {
@@ -269,7 +395,18 @@ class MavlinkLinkService extends LarsLink {
     }
     if (message is NamedValueFloat) {
       _onNamedValueFloat(message);
+      return;
     }
+    if (message is CommandAck) {
+      _onCommandAck(message);
+    }
+  }
+
+  void _onCommandAck(CommandAck ack) {
+    final wait = _commandAck;
+    if (wait == null || wait.isCompleted) return;
+    if (_awaitedCommand != ack.command) return;
+    wait.complete(ack.result == mavResultAccepted);
   }
 
   void _onHeartbeat(MavlinkFrame frame, Heartbeat heartbeat) {
@@ -389,8 +526,16 @@ class MavlinkLinkService extends LarsLink {
       port.dispose();
     }
 
+    final ack = _commandAck;
+    _commandAck = null;
+    _awaitedCommand = null;
+    if (ack != null && !ack.isCompleted) {
+      ack.complete(false);
+    }
+
     _isPortOpen = false;
     _isVehicleLinked = false;
+    _shutdownAccepted = false;
     _rxByteCount = 0;
     _heartbeatCount = 0;
     _snapshot = VehicleSnapshot.empty;
@@ -401,4 +546,12 @@ class MavlinkLinkService extends LarsLink {
     unawaited(_tearDownLink());
     super.dispose();
   }
+}
+
+String _portListError(Object error) {
+  final text = error.toString();
+  if (text.contains('Permission denied')) {
+    return 'This phone blocked the serial port list.';
+  }
+  return 'Could not list COM ports.';
 }

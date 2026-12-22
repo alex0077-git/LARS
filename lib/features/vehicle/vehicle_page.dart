@@ -3,7 +3,6 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:lars_frontend/core/layout/lars_layout.dart';
 import 'package:lars_frontend/core/theme/lars_colors.dart';
-import 'package:lars_frontend/features/connect/fuselage_chrome.dart';
 import 'package:lars_frontend/features/link/lars_link.dart';
 import 'package:lars_frontend/features/link/received_text_message.dart';
 import 'package:lars_frontend/features/link/vehicle_snapshot.dart';
@@ -117,11 +116,7 @@ class _VehiclePageState extends State<VehiclePage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          _Header(
-            link: _link,
-            busy: locked,
-            onDisconnect: widget.onDisconnect,
-          ),
+          _Header(link: _link, busy: locked, onDisconnect: widget.onDisconnect),
           if (_link.isPreview) ...[
             SizedBox(height: gap),
             const _PreviewBanner(),
@@ -185,10 +180,8 @@ class _GroundLayout extends StatelessWidget {
     final short = larsIsShort(context);
     final gap = short ? 2.0 : (compact ? 3.0 : 6.0);
     final phone = larsFillsPhoneHeight(context);
-    final desktop = !compact && !phone;
     final batteryRow = Row(
-      crossAxisAlignment:
-          desktop ? CrossAxisAlignment.stretch : CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Expanded(
           flex: 7,
@@ -198,13 +191,10 @@ class _GroundLayout extends StatelessWidget {
           ),
         ),
         const SizedBox(width: 6),
-        Expanded(
-          flex: 4,
-          child: _SystemStatus(link: link),
-        ),
+        Expanded(flex: 4, child: _SystemStatus(link: link)),
       ],
     );
-    final batteries = desktop ? IntrinsicHeight(child: batteryRow) : batteryRow;
+    final batteries = IntrinsicHeight(child: batteryRow);
 
     final bottom = _BottomRow(
       link: link,
@@ -215,27 +205,20 @@ class _GroundLayout extends StatelessWidget {
     final page = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (compact)
-          _CompactCommandBar(
-            mode: operatingModeFromBaseMode(snapshot.baseMode),
-            modeEnabled: !locked && !link.isEmergencyShutdown,
-            onModeChanged: onModeChanged,
-          )
-        else
-          _CommandBar(
-            mode: operatingModeFromBaseMode(snapshot.baseMode),
-            modeEnabled: !locked && !link.isEmergencyShutdown,
-            onModeChanged: onModeChanged,
-          ),
+        _ModeSelectionRow(
+          mode: operatingModeFromBaseMode(snapshot.baseMode),
+          modeEnabled: !locked && !link.isEmergencyShutdown,
+          onModeChanged: onModeChanged,
+        ),
         SizedBox(height: gap),
         batteries,
         SizedBox(height: gap),
         _ThrusterControl(snapshot: snapshot),
         SizedBox(height: gap),
-        if (phone)
-          SizedBox(height: 168, child: bottom)
-        else
-          Expanded(child: bottom),
+        SizedBox(
+          height: phone ? (short ? 104 : 120) : (compact ? 112 : 132),
+          child: bottom,
+        ),
       ],
     );
     if (!phone) return page;
@@ -261,14 +244,13 @@ class _BottomRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final compact = larsIsCompact(context);
     return Row(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Expanded(child: _ErrorLog(messages: link.snapshot.texts)),
+        Expanded(flex: 7, child: _ErrorLog(messages: link.snapshot.texts)),
         const SizedBox(width: 6),
-        SizedBox(
-          width: compact ? 220 : 280,
+        Expanded(
+          flex: 4,
           child: _SafetyPanel(
             shutdown: link.isEmergencyShutdown,
             enabled: !locked,
@@ -325,10 +307,6 @@ class _Header extends StatelessWidget {
   Widget build(BuildContext context) {
     return Row(
       children: [
-        if (larsFillsPhoneHeight(context)) ...[
-          const FuselageLogo(),
-          const SizedBox(width: 8),
-        ],
         Expanded(
           child: Text(
             'Operator link',
@@ -347,7 +325,10 @@ class _Header extends StatelessWidget {
         FilledButton(
           onPressed: busy ? null : onDisconnect,
           style: FilledButton.styleFrom(
-            minimumSize: Size(120, larsIsShort(context) ? 30 : (larsIsCompact(context) ? 36 : 36)),
+            minimumSize: Size(
+              120,
+              larsIsShort(context) ? 30 : (larsIsCompact(context) ? 36 : 36),
+            ),
             tapTargetSize: larsIsShort(context)
                 ? MaterialTapTargetSize.shrinkWrap
                 : MaterialTapTargetSize.padded,
@@ -364,8 +345,8 @@ class _Header extends StatelessWidget {
   }
 }
 
-class _CompactCommandBar extends StatelessWidget {
-  const _CompactCommandBar({
+class _ModeSelectionRow extends StatelessWidget {
+  const _ModeSelectionRow({
     required this.mode,
     required this.modeEnabled,
     required this.onModeChanged,
@@ -377,21 +358,29 @@ class _CompactCommandBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return SizedBox(
-      height: larsIsShort(context) ? 36 : 54,
-      child: Row(
-        children: [
-          Text(
-            'MODE SELECTION',
-            style: GoogleFonts.dmSans(
-              fontSize: 11,
-              fontWeight: FontWeight.w800,
-              letterSpacing: 0.4,
-              color: Colors.white,
-            ),
+    final compact = larsIsCompact(context);
+    final buttonWidth = compact ? 190.0 : 230.0;
+    return Row(
+      children: [
+        Icon(
+          Icons.settings_outlined,
+          size: compact ? 16 : 20,
+          color: Colors.white,
+        ),
+        const SizedBox(width: 8),
+        Text(
+          'MODE SELECTION',
+          style: GoogleFonts.dmSans(
+            fontSize: compact ? 11 : 14,
+            fontWeight: FontWeight.w800,
+            letterSpacing: 0.4,
+            color: Colors.white,
           ),
-          const SizedBox(width: 8),
-          Expanded(
+        ),
+        const SizedBox(width: 14),
+        Flexible(
+          child: SizedBox(
+            width: buttonWidth,
             child: _ModeButton(
               label: 'AUTOMATIC MODE',
               selected: mode == LarsOperatingMode.automatic,
@@ -400,8 +389,11 @@ class _CompactCommandBar extends StatelessWidget {
                   : null,
             ),
           ),
-          const SizedBox(width: 8),
-          Expanded(
+        ),
+        const SizedBox(width: 8),
+        Flexible(
+          child: SizedBox(
+            width: buttonWidth,
             child: _ModeButton(
               label: 'MANUAL MODE',
               selected: mode == LarsOperatingMode.manual,
@@ -410,50 +402,8 @@ class _CompactCommandBar extends StatelessWidget {
                   : null,
             ),
           ),
-        ],
-      ),
-    );
-  }
-}
-
-class _CommandBar extends StatelessWidget {
-  const _CommandBar({
-    required this.mode,
-    required this.modeEnabled,
-    required this.onModeChanged,
-  });
-
-  final LarsOperatingMode? mode;
-  final bool modeEnabled;
-  final ValueChanged<LarsOperatingMode> onModeChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    return _Panel(
-      title: 'MODE SELECTION',
-      child: Row(
-        children: [
-          Expanded(
-            child: _ModeButton(
-              label: 'AUTOMATIC MODE',
-              selected: mode == LarsOperatingMode.automatic,
-              onPressed: modeEnabled
-                  ? () => onModeChanged(LarsOperatingMode.automatic)
-                  : null,
-            ),
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: _ModeButton(
-              label: 'MANUAL MODE',
-              selected: mode == LarsOperatingMode.manual,
-              onPressed: modeEnabled
-                  ? () => onModeChanged(LarsOperatingMode.manual)
-                  : null,
-            ),
-          ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 }
@@ -499,19 +449,19 @@ class _SafetyPanel extends StatelessWidget {
               color: tone,
             ),
           ),
-          if (!compact) ...[
-            const SizedBox(height: 4),
-            Text(
-              shutdown
-                  ? 'System shutdown is active'
-                  : 'Stops the thrusters and the controller.',
-              style: GoogleFonts.dmSans(
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
-                color: LarsColors.ink,
-              ),
+          SizedBox(height: compact ? 2 : 4),
+          Text(
+            shutdown
+                ? 'System shutdown is active'
+                : 'Stops the thrusters and the controller.',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: GoogleFonts.dmSans(
+              fontSize: compact ? 11 : 12,
+              fontWeight: FontWeight.w600,
+              color: LarsColors.ink,
             ),
-          ],
+          ),
           SizedBox(height: compact ? 2 : 8),
           Expanded(
             child: shutdown
@@ -582,26 +532,49 @@ class _ModeButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return FilledButton(
+    final automatic = label.startsWith('AUTOMATIC');
+    final compact = larsIsCompact(context);
+    return OutlinedButton(
       onPressed: onPressed,
-      style: FilledButton.styleFrom(
-        minimumSize: Size(0, larsIsShort(context) ? 34 : 50),
-        padding: const EdgeInsets.symmetric(horizontal: 8),
+      style: OutlinedButton.styleFrom(
+        minimumSize: Size(0, larsIsShort(context) ? 32 : (compact ? 36 : 42)),
+        padding: EdgeInsets.symmetric(horizontal: compact ? 12 : 22),
         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
         visualDensity: VisualDensity.compact,
         backgroundColor: selected ? LarsColors.accent : const Color(0xFFE7E4DE),
         foregroundColor: selected ? Colors.white : LarsColors.ink,
-        disabledBackgroundColor: const Color(0xFFE7E4DE),
+        disabledBackgroundColor: selected
+            ? LarsColors.accent.withValues(alpha: 0.55)
+            : const Color(0xFFE7E4DE),
+        disabledForegroundColor: selected ? Colors.white : LarsColors.muted,
+        side: BorderSide(
+          color: selected ? LarsColors.brand : LarsColors.line,
+          width: selected ? 1.6 : 1,
+        ),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
       ),
       child: FittedBox(
         fit: BoxFit.scaleDown,
-        child: Text(
-          label,
-          maxLines: 1,
-          style: GoogleFonts.dmSans(
-            fontSize: larsIsShort(context) ? 12 : 14,
-            fontWeight: FontWeight.w800,
-          ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              automatic
+                  ? Icons.precision_manufacturing_outlined
+                  : Icons.back_hand_outlined,
+              size: compact ? 16 : 20,
+              color: selected ? Colors.white : LarsColors.live,
+            ),
+            const SizedBox(width: 8),
+            Text(
+              label,
+              maxLines: 1,
+              style: GoogleFonts.dmSans(
+                fontSize: compact ? 12 : 14,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -609,10 +582,7 @@ class _ModeButton extends StatelessWidget {
 }
 
 class _BatteryStatus extends StatelessWidget {
-  const _BatteryStatus({
-    required this.snapshot,
-    required this.onMoreDetails,
-  });
+  const _BatteryStatus({required this.snapshot, required this.onMoreDetails});
 
   final VehicleSnapshot snapshot;
   final VoidCallback onMoreDetails;
@@ -631,12 +601,14 @@ class _BatteryStatus extends StatelessWidget {
           tapTargetSize: MaterialTapTargetSize.shrinkWrap,
           visualDensity: VisualDensity.compact,
         ),
-        child: Text(compact ? 'Details' : 'More Battery Details'),
+        child: const Text('More Battery Details'),
       ),
       child: Column(
         children: [
           _batteryRow(context, snapshot, 0),
-          SizedBox(height: larsFillsPhoneHeight(context) ? 4 : (compact ? 2 : 6)),
+          SizedBox(
+            height: larsFillsPhoneHeight(context) ? 4 : (compact ? 2 : 6),
+          ),
           _batteryRow(context, snapshot, 3),
         ],
       ),
@@ -654,10 +626,7 @@ class _BatteryStatus extends StatelessWidget {
         for (var id = firstSlot; id < firstSlot + 3; id++) ...[
           if (id > firstSlot) const SizedBox(width: 6),
           Expanded(
-            child: _BatteryCard(
-              slot: id,
-              reading: snapshot.batteries[id],
-            ),
+            child: _BatteryCard(slot: id, reading: snapshot.batteries[id]),
           ),
         ],
       ],
@@ -693,121 +662,123 @@ class _BatteryCard extends StatelessWidget {
     final charging = _isCharging(pack?.currentA);
     final compact = larsIsCompact(context);
     return Container(
-          padding: EdgeInsets.fromLTRB(
-            8,
-            larsFillsPhoneHeight(context)
-                ? 3
-                : (larsIsShort(context) || compact ? 1 : 4),
-            8,
-            larsFillsPhoneHeight(context)
-                ? 3
-                : (larsIsShort(context) || compact ? 1 : 4),
-          ),
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(
-              color: charging ? LarsColors.accent : LarsColors.line,
-            ),
-            boxShadow: charging ? _chargingShadow : null,
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisAlignment:
-                spread ? MainAxisAlignment.spaceBetween : MainAxisAlignment.start,
+      padding: EdgeInsets.fromLTRB(
+        8,
+        larsFillsPhoneHeight(context)
+            ? 3
+            : (larsIsShort(context) || compact ? 1 : 4),
+        8,
+        larsFillsPhoneHeight(context)
+            ? 3
+            : (larsIsShort(context) || compact ? 1 : 4),
+      ),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(
+          color: charging ? LarsColors.accent : LarsColors.line,
+        ),
+        boxShadow: charging ? _chargingShadow : null,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisAlignment: spread
+            ? MainAxisAlignment.spaceBetween
+            : MainAxisAlignment.start,
+        children: [
+          Row(
             children: [
-              Row(
-                children: [
-                  Text(
-                    'B${slot + 1}',
-                    style: GoogleFonts.dmSans(
-                      fontSize: larsIsShort(context) ? 11 : (compact ? 12 : 13),
-                      fontWeight: FontWeight.w800,
-                      height: compact ? 1.0 : null,
-                      color: LarsColors.ink,
-                    ),
-                  ),
-                  const Spacer(),
-                  Text(
-                    _percent(pack?.remainingPercent),
-                    style: GoogleFonts.dmSans(
-                      fontSize: larsIsShort(context) ? 11 : (compact ? 12 : 13),
-                      fontWeight: FontWeight.w800,
-                      height: compact ? 1.0 : null,
-                      color: LarsColors.ink,
-                    ),
-                  ),
-                ],
+              Text(
+                'B${slot + 1}',
+                style: GoogleFonts.dmSans(
+                  fontSize: larsIsShort(context) ? 11 : (compact ? 12 : 13),
+                  fontWeight: FontWeight.w800,
+                  height: compact ? 1.0 : null,
+                  color: LarsColors.ink,
+                ),
               ),
-              if (!spread) SizedBox(height: gap),
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      _volts(pack?.voltageV),
-                      maxLines: 1,
-                      softWrap: false,
-                      style: GoogleFonts.dmSans(
-                        fontSize: larsIsShort(context) ? 11 : (compact ? 12 : 13),
-                        fontWeight: FontWeight.w700,
-                        height: compact ? 1.0 : null,
-                        color: LarsColors.ink,
-                      ),
-                    ),
-                  ),
-                  Text(
-                    _amps(pack?.currentA),
-                    maxLines: 1,
-                    softWrap: false,
-                    style: GoogleFonts.dmSans(
-                      fontSize: larsIsShort(context) ? 11 : (compact ? 12 : 13),
-                      fontWeight: FontWeight.w700,
-                      height: compact ? 1.0 : null,
-                      color: charging ? LarsColors.live : LarsColors.ink,
-                    ),
-                  ),
-                ],
-              ),
-              if (!spread) SizedBox(height: gap > 2 ? 2 : gap),
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      _temp(pack?.temperatureC),
-                      maxLines: 1,
-                      style: GoogleFonts.dmSans(
-                        fontSize: larsIsShort(context) ? 10 : (compact ? 11 : 12),
-                        height: compact ? 1.0 : null,
-                        color: LarsColors.muted,
-                      ),
-                    ),
-                  ),
-                  Flexible(
-                    child: Align(
-                      alignment: Alignment.centerRight,
-                      child: FittedBox(
-                        fit: BoxFit.scaleDown,
-                        child: Text(
-                          _chargeMode(pack?.currentA),
-                          maxLines: 1,
-                          style: GoogleFonts.dmSans(
-                            fontSize:
-                                larsIsShort(context) ? 10 : (compact ? 11 : 12),
-                            fontWeight:
-                                charging ? FontWeight.w800 : FontWeight.w500,
-                            height: compact ? 1.0 : null,
-                            color:
-                                charging ? LarsColors.live : LarsColors.muted,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
+              const Spacer(),
+              Text(
+                _percent(pack?.remainingPercent),
+                style: GoogleFonts.dmSans(
+                  fontSize: larsIsShort(context) ? 11 : (compact ? 12 : 13),
+                  fontWeight: FontWeight.w800,
+                  height: compact ? 1.0 : null,
+                  color: LarsColors.ink,
+                ),
               ),
             ],
           ),
-        );
+          if (!spread) SizedBox(height: gap),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  _volts(pack?.voltageV),
+                  maxLines: 1,
+                  softWrap: false,
+                  style: GoogleFonts.dmSans(
+                    fontSize: larsIsShort(context) ? 11 : (compact ? 12 : 13),
+                    fontWeight: FontWeight.w700,
+                    height: compact ? 1.0 : null,
+                    color: LarsColors.ink,
+                  ),
+                ),
+              ),
+              Text(
+                _amps(pack?.currentA),
+                maxLines: 1,
+                softWrap: false,
+                style: GoogleFonts.dmSans(
+                  fontSize: larsIsShort(context) ? 11 : (compact ? 12 : 13),
+                  fontWeight: FontWeight.w700,
+                  height: compact ? 1.0 : null,
+                  color: charging ? LarsColors.live : LarsColors.ink,
+                ),
+              ),
+            ],
+          ),
+          if (!spread) SizedBox(height: gap > 2 ? 2 : gap),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  _temp(pack?.temperatureC),
+                  maxLines: 1,
+                  style: GoogleFonts.dmSans(
+                    fontSize: larsIsShort(context) ? 10 : (compact ? 11 : 12),
+                    height: compact ? 1.0 : null,
+                    color: LarsColors.muted,
+                  ),
+                ),
+              ),
+              Flexible(
+                child: Align(
+                  alignment: Alignment.centerRight,
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      _chargeMode(pack?.currentA),
+                      maxLines: 1,
+                      style: GoogleFonts.dmSans(
+                        fontSize: larsIsShort(context)
+                            ? 10
+                            : (compact ? 11 : 12),
+                        fontWeight: charging
+                            ? FontWeight.w800
+                            : FontWeight.w500,
+                        height: compact ? 1.0 : null,
+                        color: charging ? LarsColors.live : LarsColors.muted,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
   }
 }
 
@@ -831,11 +802,7 @@ class _ThrusterControl extends StatelessWidget {
         ],
       ],
     );
-    if (larsIsCompact(context)) return cards;
-    return _Panel(
-      title: 'THRUSTER CONTROL',
-      child: cards,
-    );
+    return _Panel(title: 'THRUSTER CONTROL', child: cards);
   }
 }
 
@@ -852,8 +819,8 @@ class _ThrusterCard extends StatelessWidget {
     final status = thruster == null
         ? '—'
         : stopped
-            ? 'OFF'
-            : 'ON';
+        ? 'OFF'
+        : 'ON';
     final tone = stopped ? LarsColors.danger : LarsColors.ink;
     return Container(
       padding: EdgeInsets.symmetric(
@@ -897,8 +864,8 @@ class _ThrusterCard extends StatelessWidget {
               color: status == 'ON'
                   ? LarsColors.live
                   : stopped
-                      ? LarsColors.danger
-                      : LarsColors.muted,
+                  ? LarsColors.danger
+                  : LarsColors.muted,
             ),
           ),
         ],
@@ -921,16 +888,14 @@ class _SystemStatus extends StatelessWidget {
     return _Panel(
       title: 'SYSTEM STATUS',
       expand: !compact && !larsFillsPhoneHeight(context),
-      trailing: compact
-          ? null
-          : Text(
-              'CONTROLLER STATUS',
-              style: GoogleFonts.dmSans(
-                fontSize: 11,
-                fontWeight: FontWeight.w800,
-                color: LarsColors.muted,
-              ),
-            ),
+      trailing: Text(
+        'CONTROLLER STATUS',
+        style: GoogleFonts.dmSans(
+          fontSize: 11,
+          fontWeight: FontWeight.w800,
+          color: LarsColors.muted,
+        ),
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -1039,9 +1004,7 @@ class _SystemStatus extends StatelessWidget {
             )
           else
             Text(
-              named
-                  .map((entry) => '${entry.key}  ${entry.value}')
-                  .join('   '),
+              named.map((entry) => '${entry.key}  ${entry.value}').join('   '),
               maxLines: larsIsCompact(context) ? 1 : 2,
               overflow: TextOverflow.ellipsis,
               style: GoogleFonts.dmSans(
@@ -1066,66 +1029,150 @@ class _ErrorLog extends StatelessWidget {
     return _Panel(
       title: 'SYSTEM ERROR LOG',
       expand: true,
+      trailing: TextButton(
+        key: const Key('error-log-view-all'),
+        onPressed: () => _showAllErrorLog(context, messages),
+        style: TextButton.styleFrom(
+          minimumSize: const Size(0, 20),
+          padding: const EdgeInsets.symmetric(horizontal: 4),
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          visualDensity: VisualDensity.compact,
+          foregroundColor: LarsColors.live,
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              'View All',
+              style: GoogleFonts.dmSans(
+                fontSize: larsIsCompact(context) ? 11 : 13,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(width: 4),
+            const Icon(Icons.arrow_forward, size: 15),
+          ],
+        ),
+      ),
       child: messages.isEmpty
           ? Text('—', style: GoogleFonts.dmSans(color: LarsColors.muted))
           : ListView.builder(
               itemCount: messages.length,
               itemBuilder: (context, index) {
-                final message = messages[index];
-                return Padding(
-                  padding: EdgeInsets.only(
-                    bottom: larsIsCompact(context) ? 1 : 4,
-                  ),
-                  child: Text(
-                    message.text,
-                    style: GoogleFonts.dmSans(
-                      fontSize: larsIsCompact(context) ? 11 : 12,
-                      height: larsIsCompact(context) ? 1.05 : null,
-                      fontWeight:
-                          message.isFault ? FontWeight.w700 : FontWeight.w500,
-                      color:
-                          message.isFault ? LarsColors.danger : LarsColors.ink,
-                    ),
-                  ),
-                );
+                return _ErrorLogMessage(message: messages[index]);
               },
             ),
     );
   }
 }
 
-class _BatteryDetails extends StatelessWidget {
+class _ErrorLogMessage extends StatelessWidget {
+  const _ErrorLogMessage({required this.message});
+
+  final ReceivedTextMessage message;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: EdgeInsets.only(bottom: larsIsCompact(context) ? 1 : 4),
+      child: Text(
+        message.text,
+        style: GoogleFonts.dmSans(
+          fontSize: larsIsCompact(context) ? 11 : 12,
+          height: larsIsCompact(context) ? 1.05 : null,
+          fontWeight: message.isFault ? FontWeight.w700 : FontWeight.w500,
+          color: message.isFault ? LarsColors.danger : LarsColors.ink,
+        ),
+      ),
+    );
+  }
+}
+
+void _showAllErrorLog(
+  BuildContext context,
+  List<ReceivedTextMessage> messages,
+) {
+  showDialog<void>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: const Text('SYSTEM ERROR LOG'),
+      content: SizedBox(
+        width: 520,
+        child: messages.isEmpty
+            ? Text('—', style: GoogleFonts.dmSans(color: LarsColors.muted))
+            : ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxHeight: MediaQuery.sizeOf(context).height * 0.6,
+                ),
+                child: ListView(
+                  key: const Key('error-log-all'),
+                  shrinkWrap: true,
+                  children: [
+                    for (final message in messages)
+                      _ErrorLogMessage(message: message),
+                  ],
+                ),
+              ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Close'),
+        ),
+      ],
+    ),
+  );
+}
+
+class _BatteryDetails extends StatefulWidget {
   const _BatteryDetails({required this.snapshot, required this.onBack});
 
   final VehicleSnapshot snapshot;
   final VoidCallback onBack;
 
   @override
+  State<_BatteryDetails> createState() => _BatteryDetailsState();
+}
+
+class _BatteryDetailsState extends State<_BatteryDetails> {
+  final ScrollController _scrollController = ScrollController();
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final snapshot = widget.snapshot;
+    final onBack = widget.onBack;
     return _Panel(
       title: 'Battery Diagnostics',
       expand: true,
       trailing: TextButton(onPressed: onBack, child: const Text('Back')),
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          final fitted = (constraints.maxHeight - 6) / 2;
-          final extent = fitted > 140 ? 140.0 : fitted;
-          return GridView.builder(
-            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-              crossAxisCount: 3,
-              crossAxisSpacing: 6,
-              mainAxisSpacing: 6,
-              mainAxisExtent: extent,
-            ),
-            itemCount: VehiclePage.batterySlots,
-            itemBuilder: (context, id) {
-              return _BatteryDetailCard(
-                slot: id,
-                reading: snapshot.batteries[id],
-              );
-            },
-          );
-        },
+      child: Scrollbar(
+        controller: _scrollController,
+        thumbVisibility: true,
+        trackVisibility: true,
+        child: GridView.builder(
+          key: const Key('battery-details-scroll'),
+          controller: _scrollController,
+          padding: const EdgeInsets.only(right: 12),
+          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: 3,
+            crossAxisSpacing: 6,
+            mainAxisSpacing: 6,
+            mainAxisExtent: 150,
+          ),
+          itemCount: VehiclePage.batterySlots,
+          itemBuilder: (context, id) {
+            return _BatteryDetailCard(
+              slot: id,
+              reading: snapshot.batteries[id],
+            );
+          },
+        ),
       ),
     );
   }
@@ -1159,7 +1206,11 @@ class _BatteryDetailCard extends StatelessWidget {
             _percent(pack?.remainingPercent),
             labelWidth: labelWidth,
           ),
-          _MiniFact('Mode', _chargeMode(pack?.currentA), labelWidth: labelWidth),
+          _MiniFact(
+            'Mode',
+            _chargeMode(pack?.currentA),
+            labelWidth: labelWidth,
+          ),
           _MiniFact('Cells', _cells(pack?.cellVolts), labelWidth: labelWidth),
           _MiniFact('Cycles', '—', labelWidth: labelWidth),
           _MiniFact('Health', '—', labelWidth: labelWidth),
@@ -1231,8 +1282,15 @@ class _RestartDialog extends StatefulWidget {
 
 class _RestartDialogState extends State<_RestartDialog> {
   final List<bool> _checks = [false, false, false, false];
+  final ScrollController _scrollController = ScrollController();
 
   bool get _complete => _checks.every((checked) => checked);
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -1244,24 +1302,34 @@ class _RestartDialogState extends State<_RestartDialog> {
     ];
     return AlertDialog(
       title: const Text('Confirm System Restart'),
-      content: SingleChildScrollView(
-        child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const Text(
-            'Restarting asks the operator to reboot. Do not restart unless it is safe.',
+      content: Scrollbar(
+        controller: _scrollController,
+        thumbVisibility: true,
+        trackVisibility: true,
+        scrollbarOrientation: ScrollbarOrientation.left,
+        thickness: 6,
+        child: SingleChildScrollView(
+          key: const Key('restart-dialog-scroll'),
+          controller: _scrollController,
+          padding: const EdgeInsets.only(left: 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text(
+                'Restarting asks the operator to reboot. Do not restart unless it is safe.',
+              ),
+              for (var i = 0; i < labels.length; i++)
+                CheckboxListTile(
+                  value: _checks[i],
+                  onChanged: (value) {
+                    setState(() => _checks[i] = value ?? false);
+                  },
+                  title: Text(labels[i], style: const TextStyle(fontSize: 13)),
+                  controlAffinity: ListTileControlAffinity.leading,
+                  contentPadding: EdgeInsets.zero,
+                ),
+            ],
           ),
-          for (var i = 0; i < labels.length; i++)
-            CheckboxListTile(
-              value: _checks[i],
-              onChanged: (value) {
-                setState(() => _checks[i] = value ?? false);
-              },
-              title: Text(labels[i], style: const TextStyle(fontSize: 13)),
-              controlAffinity: ListTileControlAffinity.leading,
-              contentPadding: EdgeInsets.zero,
-            ),
-        ],
         ),
       ),
       actions: [
@@ -1315,7 +1383,9 @@ class _Panel extends StatelessWidget {
             ?trailing,
           ],
         ),
-        SizedBox(height: larsIsShort(context) ? 1 : (larsIsCompact(context) ? 2 : 4)),
+        SizedBox(
+          height: larsIsShort(context) ? 1 : (larsIsCompact(context) ? 2 : 4),
+        ),
         if (expand) Expanded(child: child) else child,
       ],
     );
@@ -1339,8 +1409,9 @@ class _Panel extends StatelessWidget {
 
 Widget _factStack({required bool spread, required List<Widget> facts}) {
   return Column(
-    mainAxisAlignment:
-        spread ? MainAxisAlignment.spaceBetween : MainAxisAlignment.start,
+    mainAxisAlignment: spread
+        ? MainAxisAlignment.spaceBetween
+        : MainAxisAlignment.start,
     children: [
       for (var index = 0; index < facts.length; index++) ...[
         if (!spread && index > 0) const SizedBox(height: 2),
@@ -1441,16 +1512,8 @@ String _cells(List<double>? cells) {
 bool _isCharging(double? currentA) => currentA != null && currentA < 0;
 
 const _chargingShadow = [
-  BoxShadow(
-    color: Color(0xF24EFFAE),
-    blurRadius: 18,
-    spreadRadius: 3,
-  ),
-  BoxShadow(
-    color: Color(0x994EFFAE),
-    blurRadius: 6,
-    spreadRadius: 1,
-  ),
+  BoxShadow(color: Color(0xF24EFFAE), blurRadius: 18, spreadRadius: 3),
+  BoxShadow(color: Color(0x994EFFAE), blurRadius: 6, spreadRadius: 1),
 ];
 
 String _chargeMode(double? currentA) {

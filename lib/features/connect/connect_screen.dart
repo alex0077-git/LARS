@@ -3,12 +3,11 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:lars_frontend/core/layout/lars_layout.dart';
 import 'package:lars_frontend/core/theme/lars_colors.dart';
 import 'package:lars_frontend/features/connect/fuselage_chrome.dart';
-import 'package:lars_frontend/features/connect/page_curl.dart';
 import 'package:lars_frontend/features/link/lars_link.dart';
 import 'package:lars_frontend/features/link/preview_lars_link.dart';
 import 'package:lars_frontend/features/vehicle/vehicle_page.dart';
 
-/// Connect is the first page. A successful heartbeat folds it onto the vehicle page.
+/// Connect is the first page. A successful heartbeat opens the vehicle page.
 class ConnectScreen extends StatefulWidget {
   const ConnectScreen({required this.link, super.key});
 
@@ -18,12 +17,8 @@ class ConnectScreen extends StatefulWidget {
   State<ConnectScreen> createState() => _ConnectScreenState();
 }
 
-class _ConnectScreenState extends State<ConnectScreen>
-    with SingleTickerProviderStateMixin {
-  static const Duration _foldDuration = Duration(milliseconds: 900);
-
+class _ConnectScreenState extends State<ConnectScreen> {
   bool _busy = false;
-  late final AnimationController _fold;
   PreviewLarsLink? _preview;
 
   LarsLink get _link => _preview ?? widget.link;
@@ -31,7 +26,6 @@ class _ConnectScreenState extends State<ConnectScreen>
   @override
   void initState() {
     super.initState();
-    _fold = AnimationController(vsync: this, duration: _foldDuration);
     widget.link.addListener(_onLinkChanged);
     widget.link.refreshPorts();
   }
@@ -41,15 +35,12 @@ class _ConnectScreenState extends State<ConnectScreen>
     widget.link.removeListener(_onLinkChanged);
     _preview?.removeListener(_onLinkChanged);
     _preview?.dispose();
-    _fold.dispose();
     super.dispose();
   }
 
   void _onLinkChanged() {
     if (!mounted) return;
-    if (_link.isVehicleLinked && _fold.isDismissed) {
-      _fold.forward();
-    }
+    setState(() {});
   }
 
   Future<void> _toggleConnect() async {
@@ -89,8 +80,6 @@ class _ConnectScreenState extends State<ConnectScreen>
     await _link.disconnect();
     if (!mounted) return;
     setState(() => _busy = false);
-    await _fold.reverse();
-    if (!mounted) return;
     _closePreview();
   }
 
@@ -125,27 +114,31 @@ class _ConnectScreenState extends State<ConnectScreen>
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      if (!larsFillsPhoneHeight(context)) ...[
+                      const Align(
+                        alignment: Alignment.centerLeft,
+                        child: FuselageLogo(),
+                      ),
+                      if (!_link.isVehicleLinked) ...[
+                        SizedBox(height: larsFillsPhoneHeight(context) ? 2 : 6),
                         const Align(
                           alignment: Alignment.centerLeft,
-                          child: FuselageLogo(),
+                          child: _LarsFullName(),
                         ),
-                        const SizedBox(height: 10),
                       ],
+                      SizedBox(height: larsFillsPhoneHeight(context) ? 2 : 10),
                       Expanded(
-                        child: AnimatedBuilder(
-                          animation: _fold,
-                          builder: (context, _) {
-                            return _FoldStage(
-                              link: _link,
-                              busy: _busy,
-                              fold: _fold.value,
-                              onToggle: _toggleConnect,
-                              onMockConnect: _mockConnect,
-                              onDisconnect: _disconnect,
-                            );
-                          },
-                        ),
+                        child: _link.isVehicleLinked
+                            ? VehiclePage(
+                                link: _link,
+                                busy: _busy,
+                                onDisconnect: _disconnect,
+                              )
+                            : _ConnectSheet(
+                                link: _link,
+                                busy: _busy,
+                                onToggle: _toggleConnect,
+                                onMockConnect: _mockConnect,
+                              ),
                       ),
                     ],
                   ),
@@ -155,47 +148,6 @@ class _ConnectScreenState extends State<ConnectScreen>
           ),
         );
       },
-    );
-  }
-}
-
-class _FoldStage extends StatelessWidget {
-  const _FoldStage({
-    required this.link,
-    required this.busy,
-    required this.fold,
-    required this.onToggle,
-    required this.onMockConnect,
-    required this.onDisconnect,
-  });
-
-  final LarsLink link;
-  final bool busy;
-  final double fold;
-  final VoidCallback onToggle;
-  final VoidCallback onMockConnect;
-  final VoidCallback onDisconnect;
-
-  @override
-  Widget build(BuildContext context) {
-    final turned = Curves.easeInOutCubic.transform(fold);
-
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        if (fold > 0)
-          VehiclePage(link: link, busy: busy, onDisconnect: onDisconnect),
-        if (fold < 1)
-          PageCurl(
-            progress: turned,
-            child: _ConnectSheet(
-              link: link,
-              busy: busy,
-              onToggle: onToggle,
-              onMockConnect: onMockConnect,
-            ),
-          ),
-      ],
     );
   }
 }
@@ -217,84 +169,44 @@ class _ConnectSheet extends StatelessWidget {
   Widget build(BuildContext context) {
     return LayoutBuilder(
       builder: (context, constraints) {
-        final width = constraints.maxWidth < 500 ? constraints.maxWidth : 500.0;
-        if (larsFillsPhoneHeight(context)) {
-          return _PhoneConnectBody(
+        final maxWidth = larsFillsPhoneHeight(context) ? 280.0 : 500.0;
+        final width = constraints.maxWidth < maxWidth
+            ? constraints.maxWidth
+            : maxWidth;
+        final body = SizedBox(
+          width: width,
+          child: _ConnectBody(
             link: link,
             busy: busy,
             onToggle: onToggle,
             onMockConnect: onMockConnect,
+          ),
+        );
+        if (larsFillsPhoneHeight(context)) {
+          return LayoutBuilder(
+            builder: (context, viewport) {
+              return SingleChildScrollView(
+                key: const Key('phone-connect-scroll'),
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(minHeight: viewport.maxHeight),
+                  child: Align(
+                    alignment: const Alignment(0, 0.75),
+                    child: body,
+                  ),
+                ),
+              );
+            },
           );
         }
-        return Padding(
-          padding: const EdgeInsets.only(top: 78),
+        return Align(
+          alignment: const Alignment(0, 0.55),
           child: FittedBox(
             fit: BoxFit.scaleDown,
-            alignment: Alignment.topCenter,
-            child: SizedBox(
-              width: width,
-              child: _ConnectBody(
-                link: link,
-                busy: busy,
-                onToggle: onToggle,
-                onMockConnect: onMockConnect,
-              ),
-            ),
+            alignment: Alignment.center,
+            child: body,
           ),
         );
       },
-    );
-  }
-}
-
-class _PhoneConnectBody extends StatelessWidget {
-  const _PhoneConnectBody({
-    required this.link,
-    required this.busy,
-    required this.onToggle,
-    required this.onMockConnect,
-  });
-
-  final LarsLink link;
-  final bool busy;
-  final VoidCallback onToggle;
-  final VoidCallback onMockConnect;
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        const Align(alignment: Alignment.centerLeft, child: FuselageLogo()),
-        const SizedBox(height: 2),
-        const _LarsFullName(),
-        const SizedBox(height: 2),
-        Text(
-          'Connect to the vehicle',
-          style: GoogleFonts.dmSans(
-            fontSize: 18,
-            fontWeight: FontWeight.w800,
-            height: 1.1,
-            color: Colors.white,
-          ),
-        ),
-        const SizedBox(height: 4),
-        Expanded(
-          child: Align(
-            alignment: Alignment.topCenter,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 460),
-              child: _ConnectCard(
-                link: link,
-                busy: busy,
-                onToggle: onToggle,
-                onMockConnect: onMockConnect,
-                compact: true,
-              ),
-            ),
-          ),
-        ),
-      ],
     );
   }
 }
@@ -314,38 +226,37 @@ class _ConnectBody extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final phone = larsFillsPhoneHeight(context);
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const _LarsFullName(),
-        const SizedBox(height: 6),
         Text(
           'Connect to the vehicle',
           style: GoogleFonts.dmSans(
-            fontSize: 24,
+            fontSize: phone ? 20 : 24,
             fontWeight: FontWeight.w800,
             color: Colors.white,
           ),
         ),
-        const SizedBox(height: 4),
-        Text(
-          'Bluetooth COM → transmitter → receiver → operator. '
+        SizedBox(height: phone ? 2 : 4),
+        _SingleLineText(
           'Connect finishes only after the operator HEARTBEAT arrives.',
           style: GoogleFonts.dmSans(
             fontSize: 13,
             height: 1.3,
             color: const Color(0xFFE8EEE8),
           ),
+          singleLine: phone,
         ),
-        const SizedBox(height: 8),
+        SizedBox(height: phone ? 4 : 8),
         _ConnectCard(
           link: link,
           busy: busy,
           onToggle: onToggle,
           onMockConnect: onMockConnect,
         ),
-        const SizedBox(height: 8),
+        SizedBox(height: phone ? 4 : 8),
         _LinkFacts(link: link),
       ],
     );
@@ -357,9 +268,8 @@ class _LarsFullName extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final compact = larsIsCompact(context);
     final base = GoogleFonts.dmSans(
-      fontSize: compact ? 15 : 20,
+      fontSize: 20,
       fontWeight: FontWeight.w700,
       height: 1.2,
       color: Colors.white,
@@ -367,10 +277,10 @@ class _LarsFullName extends StatelessWidget {
     final mark = base.copyWith(
       color: LarsColors.brand,
       fontWeight: FontWeight.w800,
-      fontSize: compact ? 17 : 24,
+      fontSize: 24,
     );
 
-    return Text.rich(
+    final name = Text.rich(
       TextSpan(
         style: base,
         children: [
@@ -384,7 +294,14 @@ class _LarsFullName extends StatelessWidget {
           const TextSpan(text: 'tabilising System'),
         ],
       ),
+      maxLines: larsFillsPhoneHeight(context) ? 1 : null,
       semanticsLabel: 'Load Assisted Rotary Stabilising System',
+    );
+    if (!larsFillsPhoneHeight(context)) return name;
+    return FittedBox(
+      fit: BoxFit.scaleDown,
+      alignment: Alignment.centerLeft,
+      child: name,
     );
   }
 }
@@ -395,121 +312,31 @@ class _ConnectCard extends StatelessWidget {
     required this.busy,
     required this.onToggle,
     required this.onMockConnect,
-    this.compact = false,
   });
 
   final LarsLink link;
   final bool busy;
   final VoidCallback onToggle;
   final VoidCallback onMockConnect;
-  final bool compact;
 
   @override
   Widget build(BuildContext context) {
     final linked = link.isVehicleLinked;
-    final canPress = !busy && (linked || link.selectedPort != null);
+    final canPress = !busy;
 
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final tight = compact && constraints.maxHeight < 280;
-        final buttonHeight = compact ? 30.0 : 40.0;
-        final gap = tight ? 2.0 : (compact ? 4.0 : 8.0);
-        return _connectForm(
-          linked: linked,
-          canPress: canPress,
-          buttonHeight: buttonHeight,
-          gap: gap,
-          tight: tight,
-        );
-      },
-    );
-  }
-
-  Widget _connectForm({
-    required bool linked,
-    required bool canPress,
-    required double buttonHeight,
-    required double gap,
-    required bool tight,
-  }) {
+    final phone = larsFillsPhoneHeight(context);
+    final buttonHeight = phone ? 36.0 : 40.0;
+    final mockButtonHeight = phone ? 28.0 : 32.0;
     return _Panel(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (!tight) ...[
-            Text(
-              'Pair the transmitter over Bluetooth, then pick its outgoing COM port.',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: GoogleFonts.dmSans(
-                fontSize: compact ? 12 : 13,
-                color: LarsColors.muted,
-              ),
-            ),
-            SizedBox(height: gap),
-          ],
-          _PortAndBaud(link: link, locked: busy || linked),
-          if (link.ports.isEmpty) ...[
-            SizedBox(height: compact ? 2 : 6),
-            Text(
-              'No COM ports found. Pair Bluetooth, then Refresh ports.',
-              maxLines: compact ? 1 : null,
-              overflow: compact ? TextOverflow.ellipsis : TextOverflow.visible,
-              style: GoogleFonts.dmSans(
-                fontSize: compact ? 11 : 13,
-                fontWeight: FontWeight.w600,
-                color: LarsColors.stale,
-              ),
-            ),
-          ],
-          SizedBox(height: gap),
           Row(
             children: [
-              OutlinedButton.icon(
-                onPressed: busy || linked ? null : link.refreshPorts,
-                style: OutlinedButton.styleFrom(
-                  minimumSize: Size(0, buttonHeight),
-                  padding: EdgeInsets.symmetric(horizontal: compact ? 10 : 14),
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  visualDensity: compact
-                      ? VisualDensity.compact
-                      : VisualDensity.standard,
-                  foregroundColor: LarsColors.ink,
-                  side: const BorderSide(color: LarsColors.line),
-                ),
-                icon: Icon(Icons.refresh, size: compact ? 15 : 18),
-                label: Text(
-                  'Refresh ports',
-                  style: GoogleFonts.dmSans(
-                    fontSize: compact ? 12 : 14,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ),
-              SizedBox(width: compact ? 0 : 12),
-              if (compact) const Spacer(),
-              if (compact)
-                FilledButton(
-                  onPressed: canPress ? onToggle : null,
-                  style: FilledButton.styleFrom(
-                    minimumSize: Size(96, buttonHeight),
-                    padding: const EdgeInsets.symmetric(horizontal: 14),
-                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    visualDensity: VisualDensity.compact,
-                    backgroundColor: linked
-                        ? LarsColors.danger
-                        : LarsColors.accent,
-                    disabledBackgroundColor: const Color(0xFFD5DDD8),
-                    foregroundColor: Colors.white,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                  ),
-                  child: _connectLabel(linked: linked, compact: true),
-                )
-              else
-                Expanded(
+              Expanded(
+                child: SizedBox(
+                  height: buttonHeight,
                   child: FilledButton(
                     onPressed: canPress ? onToggle : null,
                     style: FilledButton.styleFrom(
@@ -523,39 +350,22 @@ class _ConnectCard extends StatelessWidget {
                         borderRadius: BorderRadius.circular(12),
                       ),
                     ),
-                    child: _connectLabel(linked: linked, compact: false),
-                  ),
-                ),
-            ],
-          ),
-          SizedBox(height: gap),
-          if (compact)
-            Align(
-              alignment: Alignment.centerLeft,
-              child: OutlinedButton(
-                onPressed: busy || linked ? null : onMockConnect,
-                style: OutlinedButton.styleFrom(
-                  minimumSize: Size(0, buttonHeight),
-                  padding: const EdgeInsets.symmetric(horizontal: 12),
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  visualDensity: VisualDensity.compact,
-                  foregroundColor: LarsColors.ink,
-                  side: const BorderSide(color: LarsColors.line),
-                ),
-                child: Text(
-                  'Mock connect',
-                  style: GoogleFonts.dmSans(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
+                    child: _connectLabel(linked: linked),
                   ),
                 ),
               ),
-            )
-          else
-            OutlinedButton(
+            ],
+          ),
+          SizedBox(height: phone ? 4 : 8),
+          SizedBox(
+            height: mockButtonHeight,
+            child: OutlinedButton(
               onPressed: busy || linked ? null : onMockConnect,
               style: OutlinedButton.styleFrom(
-                minimumSize: Size(0, buttonHeight),
+                minimumSize: Size(0, mockButtonHeight),
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                visualDensity: VisualDensity.compact,
                 foregroundColor: LarsColors.ink,
                 side: const BorderSide(color: LarsColors.line),
               ),
@@ -567,154 +377,73 @@ class _ConnectCard extends StatelessWidget {
                 ),
               ),
             ),
-          if (!compact) ...[
-            const SizedBox(height: 4),
-            Text(
-              'Shows the page fold and ground page without the operator. '
-              'Preview readings are not from the vehicle.',
-              style: GoogleFonts.dmSans(fontSize: 12, color: LarsColors.muted),
-            ),
-          ],
+          ),
+          SizedBox(height: phone ? 2 : 4),
+          _SingleLineText(
+            'Shows the ground page without the operator. '
+            'Preview readings are not from the vehicle.',
+            style: GoogleFonts.dmSans(fontSize: 12, color: LarsColors.muted),
+            singleLine: phone,
+          ),
           if (link.error != null) ...[
-            SizedBox(height: compact ? 2 : 8),
-            Text(
+            SizedBox(height: phone ? 2 : 8),
+            _SingleLineText(
               link.error!,
-              maxLines: compact ? 1 : null,
-              overflow: compact ? TextOverflow.ellipsis : TextOverflow.visible,
               style: GoogleFonts.dmSans(
-                fontSize: compact ? 11 : 13,
+                fontSize: 13,
                 fontWeight: FontWeight.w600,
                 color: LarsColors.danger,
               ),
+              singleLine: phone,
             ),
-          ],
-          if (compact) ...[
-            SizedBox(height: tight ? 4 : 6),
-            const Divider(height: 1, color: LarsColors.line),
-            SizedBox(height: tight ? 4 : 6),
-            _LinkFacts(link: link, embedded: true),
           ],
         ],
       ),
     );
   }
 
-  Widget _connectLabel({required bool linked, required bool compact}) {
+  Widget _connectLabel({required bool linked}) {
     if (busy) {
-      return SizedBox(
-        height: compact ? 16 : 20,
-        width: compact ? 16 : 20,
-        child: CircularProgressIndicator(
-          strokeWidth: compact ? 2.2 : 2.4,
-          color: Colors.white,
-        ),
+      return const SizedBox(
+        height: 20,
+        width: 20,
+        child: CircularProgressIndicator(strokeWidth: 2.4, color: Colors.white),
       );
     }
     return Text(
       linked ? 'Disconnect' : 'Connect',
-      style: GoogleFonts.dmSans(
-        fontSize: compact ? 12 : 15,
-        fontWeight: FontWeight.w700,
-      ),
+      style: GoogleFonts.dmSans(fontSize: 15, fontWeight: FontWeight.w700),
     );
   }
 }
 
-class _PortAndBaud extends StatelessWidget {
-  const _PortAndBaud({required this.link, required this.locked});
-
-  final LarsLink link;
-  final bool locked;
-
-  @override
-  Widget build(BuildContext context) {
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final portField = _DropdownField<String>(
-          label: 'COM port (Bluetooth outgoing)',
-          value: link.selectedPort,
-          hint: 'Select port',
-          items: [
-            for (final port in link.ports)
-              DropdownMenuItem(value: port, child: Text(port)),
-          ],
-          onChanged: locked ? null : link.selectPort,
-        );
-        final baudField = _DropdownField<int>(
-          label: 'Baud',
-          value: link.baudRate,
-          items: [
-            for (final baud in LarsLink.commonBaudRates)
-              DropdownMenuItem(value: baud, child: Text('$baud')),
-          ],
-          onChanged: locked
-              ? null
-              : (value) {
-                  if (value != null) link.setBaudRate(value);
-                },
-        );
-        if (constraints.maxWidth < 420 && !larsIsCompact(context)) {
-          return Column(
-            children: [portField, const SizedBox(height: 10), baudField],
-          );
-        }
-        return Row(
-          children: [
-            Expanded(flex: 3, child: portField),
-            const SizedBox(width: 12),
-            Expanded(flex: 2, child: baudField),
-          ],
-        );
-      },
-    );
-  }
-}
-
-class _DropdownField<T> extends StatelessWidget {
-  const _DropdownField({
-    required this.label,
-    required this.value,
-    required this.items,
-    required this.onChanged,
-    this.hint,
+class _SingleLineText extends StatelessWidget {
+  const _SingleLineText(
+    this.text, {
+    required this.style,
+    required this.singleLine,
   });
 
-  final String label;
-  final T? value;
-  final String? hint;
-  final List<DropdownMenuItem<T>> items;
-  final ValueChanged<T?>? onChanged;
+  final String text;
+  final TextStyle style;
+  final bool singleLine;
 
   @override
   Widget build(BuildContext context) {
-    final selectedInList = items.any((item) => item.value == value);
-
-    return DropdownButtonFormField<T>(
-      key: ValueKey<String>('$label-$value-${items.length}'),
-      isExpanded: true,
-      initialValue: selectedInList ? value : null,
-      hint: hint == null ? null : Text(hint!),
-      items: items,
-      onChanged: onChanged,
-      decoration: InputDecoration(
-        labelText: label,
-        border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-        isDense: true,
-        filled: true,
-        fillColor: Colors.white,
-        contentPadding: larsFillsPhoneHeight(context)
-            ? const EdgeInsets.fromLTRB(8, 4, 6, 4)
-            : const EdgeInsets.fromLTRB(10, 8, 8, 8),
-      ),
+    final label = Text(text, maxLines: singleLine ? 1 : null, style: style);
+    if (!singleLine) return label;
+    return FittedBox(
+      fit: BoxFit.scaleDown,
+      alignment: Alignment.centerLeft,
+      child: label,
     );
   }
 }
 
 class _LinkFacts extends StatelessWidget {
-  const _LinkFacts({required this.link, this.embedded = false});
+  const _LinkFacts({required this.link});
 
   final LarsLink link;
-  final bool embedded;
 
   @override
   Widget build(BuildContext context) {
@@ -724,85 +453,80 @@ class _LinkFacts extends StatelessWidget {
         ? '—'
         : 'sys ${snapshot.systemId} / comp ${snapshot.componentId ?? '—'}';
 
-    final factColumns = LayoutBuilder(
-      builder: (context, constraints) {
-        final spread =
-            embedded &&
-            constraints.maxHeight.isFinite &&
-            constraints.maxHeight <= 96;
-        return Row(
-          crossAxisAlignment: spread
-              ? CrossAxisAlignment.stretch
-              : CrossAxisAlignment.start,
-          children: [
-            Expanded(
-              child: _factColumn(
-                spread: spread,
-                facts: [
-                  _fact('Port', link.selectedPort ?? '—'),
-                  _fact('Baud', '${link.baudRate}'),
-                  _fact(
-                    'Bytes received',
-                    linked || link.isPortOpen ? '${link.rxByteCount}' : '—',
-                  ),
-                ],
+    final factColumns = Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Expanded(
+          child: _factColumn(
+            context: context,
+            facts: [
+              _fact(
+                context,
+                'Bytes received',
+                linked || link.isPortOpen ? '${link.rxByteCount}' : '—',
               ),
-            ),
-            const SizedBox(width: 16),
-            Expanded(
-              child: _factColumn(
-                spread: spread,
-                facts: [
-                  _fact('Heartbeats', linked ? '${link.heartbeatCount}' : '—'),
-                  _fact('Vehicle', vehicle),
-                  _fact('System', linked ? snapshot.systemStateLabel : '—'),
-                ],
+            ],
+          ),
+        ),
+        const SizedBox(width: 16),
+        Expanded(
+          child: _factColumn(
+            context: context,
+            facts: [
+              _fact(
+                context,
+                'Heartbeats',
+                linked ? '${link.heartbeatCount}' : '—',
               ),
-            ),
-          ],
-        );
-      },
+              _fact(context, 'Vehicle', vehicle),
+              _fact(
+                context,
+                'System',
+                linked ? snapshot.systemStateLabel : '—',
+              ),
+            ],
+          ),
+        ),
+      ],
     );
 
     final facts = Column(
       children: [
         _StatusRow(label: link.linkStatusLabel, live: linked),
-        SizedBox(height: embedded ? 4 : 8),
+        SizedBox(height: larsFillsPhoneHeight(context) ? 2 : 8),
         factColumns,
       ],
     );
-    if (embedded) return facts;
     return _Panel(child: facts);
   }
 
-  Widget _factColumn({required bool spread, required List<Widget> facts}) {
+  Widget _factColumn({
+    required BuildContext context,
+    required List<Widget> facts,
+  }) {
     return Column(
-      mainAxisAlignment: spread
-          ? MainAxisAlignment.spaceBetween
-          : MainAxisAlignment.start,
       children: [
         for (var index = 0; index < facts.length; index++) ...[
-          if (!spread && index > 0) const SizedBox(height: 4),
+          if (index > 0)
+            SizedBox(height: larsFillsPhoneHeight(context) ? 1 : 4),
           facts[index],
         ],
       ],
     );
   }
 
-  Widget _fact(String label, String value) {
+  Widget _fact(BuildContext context, String label, String value) {
     return Padding(
-      padding: EdgeInsets.symmetric(vertical: embedded ? 0 : 2),
+      padding: EdgeInsets.symmetric(
+        vertical: larsFillsPhoneHeight(context) ? 0 : 2,
+      ),
       child: Row(
         children: [
           SizedBox(
-            width: embedded ? 100 : 108,
+            width: 108,
             child: Text(
               label,
-              style: GoogleFonts.dmSans(
-                fontSize: embedded ? 12 : 13,
-                height: embedded ? 1.0 : null,
-                color: LarsColors.muted,
-              ),
+              style: GoogleFonts.dmSans(fontSize: 13, color: LarsColors.muted),
             ),
           ),
           Expanded(
@@ -810,9 +534,8 @@ class _LinkFacts extends StatelessWidget {
               value,
               overflow: TextOverflow.ellipsis,
               style: GoogleFonts.dmSans(
-                fontSize: embedded ? 12 : 13,
+                fontSize: 13,
                 fontWeight: FontWeight.w600,
-                height: embedded ? 1.0 : null,
                 color: LarsColors.ink,
               ),
             ),
@@ -874,7 +597,9 @@ class _Panel extends StatelessWidget {
   Widget build(BuildContext context) {
     final compact = larsIsCompact(context);
     return Container(
-      padding: compact
+      padding: larsFillsPhoneHeight(context)
+          ? const EdgeInsets.fromLTRB(8, 4, 8, 4)
+          : compact
           ? const EdgeInsets.fromLTRB(8, 6, 8, 6)
           : const EdgeInsets.fromLTRB(12, 10, 12, 10),
       decoration: BoxDecoration(
@@ -901,11 +626,17 @@ class _RotateForLandscape extends StatelessWidget {
   Widget build(BuildContext context) {
     return const Scaffold(
       backgroundColor: Colors.black,
-      body: Center(
-        child: Text(
-          'Rotate the phone to landscape.',
-          style: TextStyle(color: Colors.white, fontSize: 18),
-        ),
+      body: Stack(
+        fit: StackFit.expand,
+        children: [
+          FuselageBackground(),
+          Center(
+            child: Text(
+              'Rotate the phone to landscape.',
+              style: TextStyle(color: Colors.white, fontSize: 18),
+            ),
+          ),
+        ],
       ),
     );
   }

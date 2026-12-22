@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:lars_frontend/core/layout/lars_layout.dart';
 
-/// Field photo behind Connect and the vehicle page.
+/// LARS image behind Connect and the vehicle page.
 class FuselageBackground extends StatelessWidget {
   const FuselageBackground({super.key});
 
@@ -11,7 +11,7 @@ class FuselageBackground extends StatelessWidget {
       fit: StackFit.expand,
       children: [
         Image.asset(
-          'assets/images/fuselage_hero.jpeg',
+          'assets/images/Suspended Yellow Load Stabilization Beam.png',
           key: const Key('fuselage-background-image'),
           fit: BoxFit.cover,
           alignment: Alignment.center,
@@ -47,7 +47,7 @@ class FuselageLogo extends StatelessWidget {
     return Image.asset(
       'assets/images/fuselage_logo.png',
       key: const Key('fuselage-logo'),
-      height: larsIsCompact(context) ? 22 : 42,
+      height: larsFillsPhoneHeight(context) ? 28 : 42,
       fit: BoxFit.contain,
       filterQuality: FilterQuality.high,
       semanticLabel: 'Fuselage Innovations',

@@ -45,8 +45,9 @@ void main() {
   ];
 
   for (final size in sizes) {
-    testWidgets('Connect and ground fit at ${size.width}x${size.height}',
-        (tester) async {
+    testWidgets('Connect and ground fit at ${size.width}x${size.height}', (
+      tester,
+    ) async {
       final reports = <String>[];
       final previous = FlutterError.onError;
       FlutterError.onError = (details) {
@@ -54,8 +55,6 @@ void main() {
         previous?.call(details);
       };
       addTearDown(() => FlutterError.onError = previous);
-      final compact = !(size.width >= 1200 && size.height >= 640) &&
-          (size.height < 700 || size.width < 1000);
       final phoneFill = size.height < 520;
       await _pumpAt(
         tester,
@@ -74,9 +73,7 @@ void main() {
       tester.takeException();
       expect(reports, isEmpty, reason: reports.join('\n'));
 
-      final detailsLabel =
-          phoneFill || compact ? 'Details' : 'More Battery Details';
-      await tester.tap(find.text(detailsLabel));
+      await tester.tap(find.text('More Battery Details'));
       await tester.pump();
       expect(
         tester.takeException(),

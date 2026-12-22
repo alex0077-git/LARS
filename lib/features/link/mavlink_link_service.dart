@@ -16,8 +16,6 @@ class MavlinkLinkService extends LarsLink {
   static const int gcsSystemId = 255;
   static const int gcsComponentId = mavCompIdMissionplanner;
 
-  StreamSubscription<MavlinkFrame>? _frameSub;
-  StreamSubscription<Uint8List>? _serialSub;
   Timer? _staleTimer;
   Timer? _gcsHeartbeatTimer;
   Completer<void>? _heartbeatWait;
@@ -26,8 +24,10 @@ class MavlinkLinkService extends LarsLink {
   bool _shutdownAccepted = false;
 
   SerialPort? _port;
-  SerialPortReader? _reader;
   int _txSequence = 0;
+  final List<_PortAttempt> _attempts = [];
+  _PortAttempt? _heartbeatSource;
+  bool _searching = false;
 
   List<String> _ports = const [];
   String? _selectedPort;
@@ -111,23 +111,33 @@ class MavlinkLinkService extends LarsLink {
   Future<bool> connectAndWaitForHeartbeat() async {
     if (_isVehicleLinked && hasFreshHeartbeat) return true;
 
-    final opened = await _openPort();
-    if (!opened) return false;
+    _searching = true;
+    final opened = await _openCandidatePorts();
+    if (!opened) {
+      _searching = false;
+      return false;
+    }
 
     _startGcsHeartbeat();
     final gotHeartbeat = await _waitForVehicleHeartbeat();
-    if (gotHeartbeat) {
+    _searching = false;
+    final source = _heartbeatSource;
+    if (gotHeartbeat && source != null && _attempts.contains(source)) {
+      await _keepOnly(source);
+      _selectedPort = source.name;
+      _rxByteCount = source.bytes;
       _isVehicleLinked = true;
       _error = null;
       notifyListeners();
       return true;
     }
 
+    final received = _rxByteCount;
     await _tearDownLink();
     _error =
         'No operator HEARTBEAT in ${LarsLink.heartbeatWait.inSeconds}s. '
-        'Check the Bluetooth COM port, baud, and that the operator is sending. '
-        'rx=$_rxByteCount bytes.';
+        'Check that Bluetooth is paired and that the operator is sending. '
+        'rx=$received bytes.';
     notifyListeners();
     return false;
   }
@@ -256,18 +266,70 @@ class MavlinkLinkService extends LarsLink {
     return true;
   }
 
-  Future<bool> _openPort() async {
-    final portName = _selectedPort;
-    if (portName == null || portName.isEmpty) {
-      _error = 'Select a COM port first.';
+  /// Bluetooth serial ports are preferred. If none are reported as Bluetooth,
+  /// every available port is tried.
+  List<String> _candidatePorts() {
+    final bluetooth = <String>[];
+    for (final name in _ports) {
+      final port = SerialPort(name);
+      try {
+        final description = (port.description ?? '').toLowerCase();
+        if (port.transport == SerialPortTransport.bluetooth ||
+            description.contains('bluetooth')) {
+          bluetooth.add(name);
+        }
+      } on Object {
+        // A port that cannot describe itself is still tried if no Bluetooth
+        // port is found.
+      } finally {
+        port.dispose();
+      }
+    }
+    if (bluetooth.isNotEmpty) return bluetooth;
+    return List<String>.of(_ports);
+  }
+
+  Future<bool> _openCandidatePorts() async {
+    await _tearDownLink();
+    _searching = true;
+    refreshPorts();
+    final candidates = _candidatePorts();
+    if (candidates.isEmpty) {
+      _error =
+          _error ?? 'No COM ports found. Pair the transmitter over Bluetooth.';
       notifyListeners();
       return false;
     }
 
-    await _tearDownLink();
+    String? openError;
+    for (final name in candidates) {
+      final attempt = _openAttempt(name);
+      if (attempt != null) {
+        _attempts.add(attempt);
+      } else {
+        openError ??= SerialPort.lastError?.message;
+      }
+    }
 
+    if (_attempts.isEmpty) {
+      _error =
+          'Could not open the Bluetooth COM port. '
+          '${openError ?? 'Close other apps using this port.'}';
+      notifyListeners();
+      return false;
+    }
+
+    _isPortOpen = true;
+    _error = null;
+    _startStaleTimer();
+    notifyListeners();
+    return true;
+  }
+
+  _PortAttempt? _openAttempt(String name) {
+    SerialPort? port;
     try {
-      final port = SerialPort(portName);
+      port = SerialPort(name);
       final config = SerialPortConfig()
         ..baudRate = _baudRate
         ..bits = 8
@@ -276,42 +338,68 @@ class MavlinkLinkService extends LarsLink {
         ..setFlowControl(SerialPortFlowControl.none);
 
       if (!port.openReadWrite()) {
-        final lastError = SerialPort.lastError;
         port.dispose();
-        _error =
-            'Failed to open $portName. ${lastError?.message ?? 'Close other apps using this port.'}';
-        notifyListeners();
-        return false;
+        return null;
       }
-
       port.config = config;
-      _port = port;
-      _reader = SerialPortReader(port);
 
+      final reader = SerialPortReader(port);
       final parser = MavlinkParser(MavlinkDialectCommon());
-      _frameSub = parser.stream.listen(_onFrame);
-      _serialSub = _reader!.stream.listen(
+      final attempt = _PortAttempt(name: name, port: port, reader: reader);
+      attempt.frameSub = parser.stream.listen(
+        (frame) => _onAttemptFrame(attempt, frame),
+      );
+      attempt.serialSub = reader.stream.listen(
         (bytes) {
+          attempt.bytes += bytes.length;
           _rxByteCount += bytes.length;
           parser.parse(bytes);
         },
         onError: (Object e) {
-          _error = 'Serial read error: $e';
-          notifyListeners();
+          if (identical(_port, attempt.port)) {
+            _error = 'Serial read error: $e';
+            notifyListeners();
+          }
         },
       );
-
-      _isPortOpen = true;
-      _error = null;
-      _startStaleTimer();
-      notifyListeners();
-      return true;
-    } on Object catch (e) {
-      await _tearDownLink();
-      _error = 'Connect failed: $e';
-      notifyListeners();
-      return false;
+      return attempt;
+    } on Object {
+      if (port != null) {
+        if (port.isOpen) port.close();
+        port.dispose();
+      }
+      return null;
     }
+  }
+
+  void _onAttemptFrame(_PortAttempt attempt, MavlinkFrame frame) {
+    if (!_attempts.contains(attempt)) return;
+
+    if (_searching) {
+      final message = frame.message;
+      if (message is Heartbeat &&
+          !_isOwnGcsHeartbeat(frame, message) &&
+          _heartbeatSource == null) {
+        _heartbeatSource = attempt;
+        _onFrame(frame);
+      }
+      return;
+    }
+
+    if (identical(_port, attempt.port)) {
+      _onFrame(frame);
+    }
+  }
+
+  Future<void> _keepOnly(_PortAttempt winner) async {
+    final others = _attempts
+        .where((attempt) => !identical(attempt, winner))
+        .toList();
+    for (final attempt in others) {
+      _attempts.remove(attempt);
+      await attempt.close();
+    }
+    _port = winner.port;
   }
 
   Future<bool> _waitForVehicleHeartbeat() async {
@@ -342,8 +430,9 @@ class MavlinkLinkService extends LarsLink {
   }
 
   void _sendGcsHeartbeat() {
-    final port = _port;
-    if (port == null || !port.isOpen) return;
+    final targets = _searching
+        ? _attempts.map((attempt) => attempt.port).toList()
+        : [?_port];
 
     final heartbeat = Heartbeat(
       customMode: 0,
@@ -360,7 +449,15 @@ class MavlinkLinkService extends LarsLink {
       heartbeat,
     );
     _txSequence = (_txSequence + 1) & 0xff;
-    port.write(frame.serialize());
+    final bytes = frame.serialize();
+    for (final port in targets) {
+      if (!port.isOpen) continue;
+      try {
+        port.write(bytes);
+      } on Object {
+        // A candidate that cannot be written is left for the heartbeat wait.
+      }
+    }
   }
 
   void _startStaleTimer() {
@@ -513,18 +610,15 @@ class MavlinkLinkService extends LarsLink {
       wait.completeError(StateError('Link closed'));
     }
 
-    await _serialSub?.cancel();
-    _serialSub = null;
-    await _frameSub?.cancel();
-    _frameSub = null;
-
-    _reader = null;
-    final port = _port;
-    _port = null;
-    if (port != null) {
-      if (port.isOpen) port.close();
-      port.dispose();
+    _searching = false;
+    _heartbeatSource = null;
+    final attempts = List<_PortAttempt>.of(_attempts);
+    _attempts.clear();
+    for (final attempt in attempts) {
+      await attempt.close();
     }
+
+    _port = null;
 
     final ack = _commandAck;
     _commandAck = null;
@@ -545,6 +639,28 @@ class MavlinkLinkService extends LarsLink {
   void dispose() {
     unawaited(_tearDownLink());
     super.dispose();
+  }
+}
+
+/// One serial port opened while looking for the operator heartbeat.
+class _PortAttempt {
+  _PortAttempt({required this.name, required this.port, required this.reader});
+
+  final String name;
+  final SerialPort port;
+  final SerialPortReader reader;
+  StreamSubscription<MavlinkFrame>? frameSub;
+  StreamSubscription<Uint8List>? serialSub;
+  int bytes = 0;
+
+  Future<void> close() async {
+    await serialSub?.cancel();
+    serialSub = null;
+    await frameSub?.cancel();
+    frameSub = null;
+    reader.close();
+    if (port.isOpen) port.close();
+    port.dispose();
   }
 }
 

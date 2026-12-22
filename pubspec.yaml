@@ -62,7 +62,7 @@ flutter:
   uses-material-design: true
 
   assets:
-    - assets/images/fuselage_hero.jpeg
+    - assets/images/Suspended Yellow Load Stabilization Beam.png
     - assets/images/fuselage_logo.png
 
   # An image asset can refer to one or more resolution-specific "variants", see

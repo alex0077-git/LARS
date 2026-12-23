@@ -45,7 +45,11 @@ The Android app uses landscape orientation. If the phone is held upright, the ap
 
 ## Connection and serial settings
 
-The app prefers serial ports identified as Bluetooth. If none are identified as Bluetooth, it tries the available serial ports and keeps the port that receives the operator heartbeat.
+On Windows, the app prefers serial ports identified as Bluetooth. If none are identified as Bluetooth, it tries the available serial ports and keeps the port that receives the operator heartbeat.
+
+On Android, the app connects to paired Bluetooth devices through Bluetooth Classic's Serial Port Profile (SPP). It requests Bluetooth access when **Connect** is pressed and tries devices whose names contain T12 first. It keeps the connection that supplies the operator heartbeat. Android does not use the serial-port list that previously produced "This phone blocked the serial port list."
+
+The Android Bluetooth connection requires a paired device that supports SPP. Bluetooth Low Energy devices require a different connection method. The serial baud rate applies to the serial interfaces; the Android Bluetooth socket does not set a baud rate.
 
 | Setting | Value |
 |---|---|

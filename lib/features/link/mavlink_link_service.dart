@@ -1,9 +1,10 @@
 import 'dart:async';
-import 'dart:typed_data';
-
 import 'package:dart_mavlink/dialects/common.dart';
 import 'package:dart_mavlink/mavlink.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_libserialport/flutter_libserialport.dart';
+import 'package:lars_frontend/features/link/android_bluetooth.dart';
 import 'package:lars_frontend/features/link/lars_link.dart';
 import 'package:lars_frontend/features/link/mavlink_text.dart';
 import 'package:lars_frontend/features/link/received_text_message.dart';
@@ -11,7 +12,19 @@ import 'package:lars_frontend/features/link/vehicle_snapshot.dart';
 
 /// Bluetooth/COM MAVLink link. Connect finishes only after a vehicle HEARTBEAT.
 class MavlinkLinkService extends LarsLink {
-  MavlinkLinkService();
+  MavlinkLinkService({AndroidBluetooth? bluetooth, bool? useBluetooth})
+    : _bluetooth = bluetooth ?? AndroidBluetooth(),
+      _useBluetooth =
+          useBluetooth ??
+          (!kIsWeb && defaultTargetPlatform == TargetPlatform.android);
+
+  final AndroidBluetooth _bluetooth;
+  final bool _useBluetooth;
+  StreamSubscription<BluetoothEvent>? _bluetoothEvents;
+  int _connectionSequence = 0;
+  int _connectionGeneration = 0;
+  bool _disposed = false;
+  bool _connecting = false;
 
   static const int gcsSystemId = 255;
   static const int gcsComponentId = mavCompIdMissionplanner;
@@ -24,6 +37,7 @@ class MavlinkLinkService extends LarsLink {
   bool _shutdownAccepted = false;
 
   SerialPort? _port;
+  _PortAttempt? _portAttempt;
   int _txSequence = 0;
   final List<_PortAttempt> _attempts = [];
   _PortAttempt? _heartbeatSource;
@@ -80,6 +94,10 @@ class MavlinkLinkService extends LarsLink {
 
   @override
   void refreshPorts() {
+    if (_useBluetooth) {
+      // Android uses paired Bluetooth devices, which are read when Connect is pressed.
+      return;
+    }
     try {
       _ports = SerialPort.availablePorts;
       if (_selectedPort != null && !_ports.contains(_selectedPort)) {
@@ -110,6 +128,9 @@ class MavlinkLinkService extends LarsLink {
   @override
   Future<bool> connectAndWaitForHeartbeat() async {
     if (_isVehicleLinked && hasFreshHeartbeat) return true;
+    if (_connecting) return false;
+
+    if (_useBluetooth) return _connectBluetooth();
 
     _searching = true;
     final opened = await _openCandidatePorts();
@@ -124,6 +145,7 @@ class MavlinkLinkService extends LarsLink {
     final source = _heartbeatSource;
     if (gotHeartbeat && source != null && _attempts.contains(source)) {
       await _keepOnly(source);
+      _portAttempt = source;
       _selectedPort = source.name;
       _rxByteCount = source.bytes;
       _isVehicleLinked = true;
@@ -144,6 +166,8 @@ class MavlinkLinkService extends LarsLink {
 
   @override
   Future<void> disconnect() async {
+    _connectionGeneration += 1;
+    _connecting = false;
     await _tearDownLink();
     notifyListeners();
   }
@@ -253,8 +277,8 @@ class MavlinkLinkService extends LarsLink {
   }
 
   bool _send(MavlinkMessage message) {
-    final port = _port;
-    if (port == null || !port.isOpen) return false;
+    final attempt = _portAttempt;
+    if (attempt == null || !attempt.isOpen) return false;
     final frame = MavlinkFrame.v2(
       _txSequence & 0xff,
       gcsSystemId,
@@ -262,8 +286,206 @@ class MavlinkLinkService extends LarsLink {
       message,
     );
     _txSequence = (_txSequence + 1) & 0xff;
-    port.write(frame.serialize());
-    return true;
+    try {
+      unawaited(
+        attempt.writeBytes(frame.serialize()).catchError((Object error) {
+          _error = 'Could not send to the operator: $error';
+          notifyListeners();
+        }),
+      );
+      return true;
+    } on Object {
+      return false;
+    }
+  }
+
+  Future<bool> _connectBluetooth() async {
+    _connecting = true;
+    final generation = ++_connectionGeneration;
+    try {
+      await _tearDownLink();
+      if (!_isCurrentConnection(generation)) return false;
+
+      final permitted = await _bluetooth.requestPermission();
+      if (!_isCurrentConnection(generation)) return false;
+      if (!permitted) {
+        _error = 'Allow Bluetooth access in the app permissions, then press Connect again.';
+        notifyListeners();
+        return false;
+      }
+
+      _bluetoothEvents = _bluetooth.events.listen(
+        _onBluetoothEvent,
+        onError: (Object error) {
+          _error = 'Bluetooth connection error: ${_bluetoothError(error)}';
+          notifyListeners();
+        },
+      );
+
+      final devices = await _bluetooth.pairedDevices();
+      if (!_isCurrentConnection(generation)) return false;
+      if (devices.isEmpty) {
+        _error = 'No paired Bluetooth devices found. Pair the T12 in Android Bluetooth settings.';
+        notifyListeners();
+        return false;
+      }
+
+      _ports = devices.map((device) => device.label).toList();
+      String? connectionError;
+      for (final device in devices) {
+        if (!_isCurrentConnection(generation)) return false;
+        final id = ++_connectionSequence;
+        final parser = MavlinkParser(MavlinkDialectCommon());
+        final attempt = _PortAttempt(
+          name: device.label,
+          bluetoothId: id,
+          writeBytes: (bytes) => _writeBluetooth(bytes, id),
+          closeConnection: () => _closeBluetooth(id),
+        );
+        attempt.parser = parser;
+        attempt.frameSub = parser.stream.listen(
+          (frame) => _onAttemptFrame(attempt, frame),
+        );
+        _attempts.add(attempt);
+        _searching = true;
+
+        try {
+          await _bluetooth.connect(device.address, id);
+        } on Object catch (error) {
+          connectionError = _bluetoothError(error);
+          await _removeAttempt(attempt);
+          continue;
+        }
+        if (!_isCurrentConnection(generation) || !_attempts.contains(attempt)) {
+          await attempt.close();
+          if (!_isCurrentConnection(generation)) return false;
+          continue;
+        }
+        if (!attempt.isOpen) {
+          connectionError = 'Bluetooth connection to ${device.name} closed.';
+          await _removeAttempt(attempt);
+          continue;
+        }
+
+        _isPortOpen = true;
+        _selectedPort = device.label;
+        _error = null;
+        _startStaleTimer();
+        _startGcsHeartbeat();
+        notifyListeners();
+
+        final receivedHeartbeat = await _waitForVehicleHeartbeat();
+        if (!_isCurrentConnection(generation)) return false;
+        if (receivedHeartbeat &&
+            identical(_heartbeatSource, attempt) &&
+            _attempts.contains(attempt)) {
+          _searching = false;
+          _portAttempt = attempt;
+          _isVehicleLinked = true;
+          _rxByteCount = attempt.bytes;
+          _error = null;
+          notifyListeners();
+          return true;
+        }
+
+        connectionError =
+            'No operator HEARTBEAT from ${device.name}. rx=${attempt.bytes} bytes.';
+        await _removeAttempt(attempt);
+      }
+
+      if (!_isCurrentConnection(generation)) return false;
+      await _tearDownLink();
+      _error = connectionError ?? 'Could not connect to a paired Bluetooth device.';
+      if (devices.length > 1) {
+        _error = '$_error Check that the T12 is switched on and available.';
+      }
+      notifyListeners();
+      return false;
+    } on Object catch (error) {
+      if (!_isCurrentConnection(generation)) return false;
+      await _tearDownLink();
+      _error = _bluetoothError(error);
+      notifyListeners();
+      return false;
+    } finally {
+      if (generation == _connectionGeneration) _connecting = false;
+    }
+  }
+
+  bool _isCurrentConnection(int generation) {
+    return !_disposed && generation == _connectionGeneration;
+  }
+
+  void _onBluetoothEvent(BluetoothEvent event) {
+    _PortAttempt? attempt;
+    for (final candidate in _attempts) {
+      if (candidate.bluetoothId == event.connectionId) {
+        attempt = candidate;
+        break;
+      }
+    }
+    if (attempt == null) return;
+
+    if (event.disconnected) {
+      attempt.isOpen = false;
+      if (_searching) {
+        final wait = _heartbeatWait;
+        if (wait != null && !wait.isCompleted) {
+          wait.completeError(StateError('Bluetooth disconnected'));
+        }
+      } else if (identical(_portAttempt, attempt)) {
+        unawaited(_handleBluetoothDisconnect());
+      }
+      return;
+    }
+
+    final bytes = event.bytes;
+    if (bytes == null) return;
+    attempt.bytes += bytes.length;
+    _rxByteCount += bytes.length;
+    attempt.parser?.parse(bytes);
+  }
+
+  Future<void> _handleBluetoothDisconnect() async {
+    await _tearDownLink();
+    _error = 'Bluetooth disconnected. Check the T12 and press Connect again.';
+    notifyListeners();
+  }
+
+  Future<void> _writeBluetooth(Uint8List bytes, int id) async {
+    try {
+      await _bluetooth.write(bytes, id);
+    } on Object catch (error) {
+      if (_attempts.any((attempt) => attempt.bluetoothId == id)) {
+        _error = 'Could not send through Bluetooth: ${_bluetoothError(error)}';
+        notifyListeners();
+      }
+    }
+  }
+
+  Future<void> _closeBluetooth(int id) async {
+    try {
+      await _bluetooth.disconnect(id);
+    } on Object {
+      // The connection may already be closed.
+    }
+  }
+
+  Future<void> _removeAttempt(_PortAttempt attempt) async {
+    _attempts.remove(attempt);
+    _gcsHeartbeatTimer?.cancel();
+    _gcsHeartbeatTimer = null;
+    await attempt.close();
+    _isPortOpen = false;
+    _heartbeatSource = null;
+    _snapshot = VehicleSnapshot.empty;
+  }
+
+  String _bluetoothError(Object error) {
+    if (error is PlatformException) {
+      return error.message ?? 'Bluetooth connection failed.';
+    }
+    return error.toString();
   }
 
   /// Bluetooth serial ports are preferred. If none are reported as Bluetooth,
@@ -345,7 +567,21 @@ class MavlinkLinkService extends LarsLink {
 
       final reader = SerialPortReader(port);
       final parser = MavlinkParser(MavlinkDialectCommon());
-      final attempt = _PortAttempt(name: name, port: port, reader: reader);
+      final openedPort = port;
+      final attempt = _PortAttempt(
+        name: name,
+        port: openedPort,
+        reader: reader,
+        writeBytes: (bytes) async {
+          openedPort.write(bytes);
+        },
+        closeConnection: () async {
+          reader.close();
+          if (openedPort.isOpen) openedPort.close();
+          openedPort.dispose();
+        },
+      );
+      attempt.parser = parser;
       attempt.frameSub = parser.stream.listen(
         (frame) => _onAttemptFrame(attempt, frame),
       );
@@ -386,7 +622,7 @@ class MavlinkLinkService extends LarsLink {
       return;
     }
 
-    if (identical(_port, attempt.port)) {
+    if (identical(_portAttempt, attempt)) {
       _onFrame(frame);
     }
   }
@@ -404,6 +640,9 @@ class MavlinkLinkService extends LarsLink {
 
   Future<bool> _waitForVehicleHeartbeat() async {
     if (_snapshot.lastHeartbeatAt != null) return true;
+    if (_useBluetooth && !_attempts.any((attempt) => attempt.isOpen)) {
+      return false;
+    }
 
     final completer = Completer<void>();
     _heartbeatWait = completer;
@@ -430,9 +669,7 @@ class MavlinkLinkService extends LarsLink {
   }
 
   void _sendGcsHeartbeat() {
-    final targets = _searching
-        ? _attempts.map((attempt) => attempt.port).toList()
-        : [?_port];
+    final targets = _searching ? List<_PortAttempt>.of(_attempts) : [?_portAttempt];
 
     final heartbeat = Heartbeat(
       customMode: 0,
@@ -450,10 +687,10 @@ class MavlinkLinkService extends LarsLink {
     );
     _txSequence = (_txSequence + 1) & 0xff;
     final bytes = frame.serialize();
-    for (final port in targets) {
-      if (!port.isOpen) continue;
+    for (final attempt in targets) {
+      if (!attempt.isOpen) continue;
       try {
-        port.write(bytes);
+        unawaited(attempt.writeBytes(bytes).catchError((Object _) {}));
       } on Object {
         // A candidate that cannot be written is left for the heartbeat wait.
       }
@@ -599,6 +836,8 @@ class MavlinkLinkService extends LarsLink {
   }
 
   Future<void> _tearDownLink() async {
+    await _bluetoothEvents?.cancel();
+    _bluetoothEvents = null;
     _staleTimer?.cancel();
     _staleTimer = null;
     _gcsHeartbeatTimer?.cancel();
@@ -619,6 +858,7 @@ class MavlinkLinkService extends LarsLink {
     }
 
     _port = null;
+    _portAttempt = null;
 
     final ack = _commandAck;
     _commandAck = null;
@@ -637,30 +877,46 @@ class MavlinkLinkService extends LarsLink {
 
   @override
   void dispose() {
+    _disposed = true;
+    _connectionGeneration += 1;
     unawaited(_tearDownLink());
     super.dispose();
   }
 }
 
-/// One serial port opened while looking for the operator heartbeat.
+/// One serial or Bluetooth connection opened while looking for the heartbeat.
 class _PortAttempt {
-  _PortAttempt({required this.name, required this.port, required this.reader});
+  _PortAttempt({
+    required this.name,
+    required this.writeBytes,
+    required this.closeConnection,
+    this.port,
+    this.reader,
+    this.bluetoothId,
+  });
 
   final String name;
-  final SerialPort port;
-  final SerialPortReader reader;
+  final SerialPort? port;
+  final SerialPortReader? reader;
+  final int? bluetoothId;
+  final Future<void> Function(Uint8List bytes) writeBytes;
+  final Future<void> Function() closeConnection;
   StreamSubscription<MavlinkFrame>? frameSub;
   StreamSubscription<Uint8List>? serialSub;
+  MavlinkParser? parser;
   int bytes = 0;
+  bool isOpen = true;
+  bool _closed = false;
 
   Future<void> close() async {
+    if (_closed) return;
+    _closed = true;
+    isOpen = false;
     await serialSub?.cancel();
     serialSub = null;
     await frameSub?.cancel();
     frameSub = null;
-    reader.close();
-    if (port.isOpen) port.close();
-    port.dispose();
+    await closeConnection();
   }
 }
 
